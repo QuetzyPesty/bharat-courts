@@ -309,7 +309,15 @@ def _header_texts(table: Tag) -> list[str]:
 
 def _parse_case_table(table: Tag) -> list[CaseInfo]:
     headers = _header_texts(table)
-    adv_col = next((i for i, h in enumerate(headers) if "advocate" in h), None)
+
+    def col(*words: str) -> int | None:
+        return next((i for i, h in enumerate(headers) if any(w in h for w in words)), None)
+
+    # Columns by header where the table has them: the FIR search adds "FIR Number/Year"
+    # before the parties, so positions alone put the parties in the wrong field.
+    adv_col = col("advocate")
+    fir_col = col("fir")
+    party_col = col("petitioner", "versus")
     results = []
     court = ""
     for row in table.find_all("tr"):
@@ -325,17 +333,26 @@ def _parse_case_table(table: Tag) -> list[CaseInfo]:
         if len(cols) < 3:
             continue
 
+        def cell(i: int | None, cols=cols) -> Tag | None:
+            return cols[i] if i is not None and i < len(cols) else None
+
         case_number = _clean_text(cols[1].get_text())
-        petitioner, respondent = _extract_parties(cols[2])
+        parties_cell = cell(party_col) if party_col is not None and len(cols) <= 6 else cols[2]
+        petitioner, respondent = _extract_parties(parties_cell or cols[2])
         cnr = _extract_cnr(row)
         reg_date = None
         status = ""
         next_hearing = None
         advocate = ""
+        fir = (
+            _clean_text(cell(fir_col).get_text())
+            if cell(fir_col) is not None and len(cols) <= 6
+            else ""
+        )
         if adv_col is not None and adv_col < len(cols) and len(cols) <= 5:
             # By advocate: Sr No | Case | Parties | Advocate | View
             advocate = _clean_text(cols[adv_col].get_text())
-        elif len(cols) > 4:
+        elif len(cols) > 5 or (len(cols) == 5 and fir_col is None):
             # Extended format: Sr No | Case | Parties | Advocate | Filing | Reg | Status | Next
             advocate = _clean_text(cols[3].get_text())
             reg_date = _parse_date(cols[5].get_text()) if len(cols) > 5 else None
@@ -354,6 +371,7 @@ def _parse_case_table(table: Tag) -> list[CaseInfo]:
                 next_hearing_date=next_hearing,
                 court_name=court,
                 advocate=advocate,
+                fir_number=fir,
             )
         )
 

@@ -220,3 +220,22 @@ def test_advocate_form_rejects_unknown_mode():
         endpoints.advocate_search_form(
             state_code="3", dist_code="20", court_complex_code="1", mode="x", captcha="c"
         )
+
+
+FIR_HTML = (
+    "<table id='dispTable'><thead><tr><th>Sr No</th><th>Case Type/Case Number/Case Year</th>"
+    "<th>FIR Number/Year</th><th>Petitioner Name versus Respondent Name</th><th>View</th></tr>"
+    "</thead><tbody><tr><th colspan='3'>CHIEF METROPOLITAN MAGISTRATE COURT</th></tr>"
+    "<tr><td>1</td><td>C.C./24817/2024</td><td>0106/2024</td>"
+    "<td>STATE BY EXAMPLE PS<br>Vs</br>A N OTHER</td><td><a href='#' onClick=\"viewHistory("
+    "1,'KABC030433562024',2,'','CScaseNumber',2,20,1030134,'CSfir')\">View</a></td></tr>"
+    "</tbody></table>"
+)
+
+
+def test_parser_fir_table_columns_by_header():
+    (row,) = parse_case_status_html(FIR_HTML)
+    assert (row.petitioner, row.respondent) == ("STATE BY EXAMPLE PS", "A N OTHER")
+    assert row.fir_number == "0106/2024" and row.advocate == ""
+    assert row.court_name == "CHIEF METROPOLITAN MAGISTRATE COURT"
+    assert row.cnr_number == "KABC030433562024"
