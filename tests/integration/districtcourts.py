@@ -15,6 +15,7 @@ Usage::
 
 from __future__ import annotations
 
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -345,12 +346,16 @@ async def check_orders(c: Check) -> None:
     assert rows and complex_code, "no rows / complex to chain from"
     async with _client() as client:
         case_types = await client.list_case_types(state, dist, complex_code, est)
-        by_label = {name.split("-")[0].strip().upper(): code for code, name in case_types.items()}
+
+        def canon(text: str) -> str:  # "C.R. Case" and "C R Case" are the same type
+            return re.sub(r"[^A-Z0-9]", "", text.upper())
+
+        by_label = {canon(name.split(" - ")[0]): code for code, name in case_types.items()}
 
         async def run(row):
-            label = row.case_type.strip().upper()
+            label = canon(row.case_type)
             code = by_label.get(label) or next(
-                (cd for cd, nm in case_types.items() if nm.upper().startswith(label)), None
+                (cd for cd, nm in case_types.items() if canon(nm).startswith(label)), None
             )
             if code is None:
                 raise LookupError(f"case type {row.case_type!r} not in list_case_types")
@@ -369,7 +374,18 @@ async def check_orders(c: Check) -> None:
 
         row, orders = await first_working(
             c,
-            rotate(rows, 5),
+            # A complex's establishments each have their own case types; a party search
+            # spans them all, so try rows whose type this complex's list has.
+            rotate(
+                [
+                    r
+                    for r in rows
+                    if canon(r.case_type) in by_label
+                    or any(canon(n).startswith(canon(r.case_type)) for n in case_types.values())
+                ]
+                or rows,
+                5,
+            ),
             run,
             label="orders",
             key=lambda r: r.case_number,
@@ -386,6 +402,61 @@ async def check_orders(c: Check) -> None:
         c.details["first"] = (
             f"{orders[0].order_date} {orders[0].order_type} pdf={bool(orders[0].pdf_url)}"
         )
+    c.passed = True
+
+
+@suite.check("Case status by advocate name", "DistrictCourtClient.case_status_by_advocate")
+async def check_advocate(c: Check) -> None:
+    state, dist = _loc()
+    complex_code, est = _complex()
+    async with _client() as client:
+        rows = await client.case_status_by_advocate(
+            state_code=state,
+            dist_code=dist,
+            court_complex_code=complex_code,
+            est_code=est,
+            advocate_name="Kumar",
+            status_filter="Pending",
+        )
+    c.details["found"] = len(rows)
+    assert rows, "no pending cases for a common advocate name"
+    assert rows[0].advocate and rows[0].cnr_number, "row missing advocate or CNR"
+    c.details["courts"] = sorted({r.court_name for r in rows})[:3]
+    c.passed = True
+
+
+@suite.check(
+    "Case type + year, Acts list",
+    "DistrictCourtClient.case_status_by_case_type",
+    "DistrictCourtClient.list_acts",
+    "DistrictCourtClient.list_police_stations",
+)
+async def check_case_type_and_lists(c: Check) -> None:
+    state, dist = _loc()
+    complex_code, est = _complex()
+    case_types = shared.get("case_types") or {}
+    assert case_types, "no case types (case-types check failed?)"
+    async with _client() as client:
+        acts = await client.list_acts(state, dist, complex_code, est)
+        police = await client.list_police_stations(state, dist, complex_code, est)
+        found = 0
+        for code in list(case_types)[:4]:
+            rows = await client.case_status_by_case_type(
+                state_code=state,
+                dist_code=dist,
+                court_complex_code=complex_code,
+                est_code=est,
+                case_type=code,
+                year=LAST_YEAR,
+                status_filter="Pending",
+            )
+            found = len(rows)
+            if found:
+                c.details["case_type"] = case_types[code]
+                break
+    c.details.update(acts=len(acts), police_stations=len(police), found=found)
+    assert acts, "no Acts listed"
+    assert found, "no pending cases for the first four case types"
     c.passed = True
 
 
