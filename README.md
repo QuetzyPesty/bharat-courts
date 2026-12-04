@@ -738,6 +738,26 @@ cases = await client.case_status_by_party(
 )
 ```
 
+##### The portal's other searches
+
+All take the same location keywords (`state_code`, `dist_code`, `court_complex_code`, `est_code`) and
+return `list[CaseInfo]`; each row's `court_name` is the establishment it came from, and searches by
+advocate fill in `advocate`.
+
+| Method | Searches by |
+|---|---|
+| `case_status_by_advocate(advocate_name=..., status_filter="Pending")` | advocate name (at least 3 letters) |
+| `case_status_by_advocate(bar_state="KAR", bar_code="1234", bar_year="2005")` | bar registration number |
+| `case_status_by_advocate(bar_state=..., bar_code=..., bar_year=..., list_date="dd-mm-yyyy")` | the advocate's cases listed that day |
+| `case_status_by_filing_number(case_type=..., filing_number=..., year=...)` | filing number |
+| `case_status_by_fir(police_station=..., fir_number=..., year=...)` | FIR; stations from `list_police_stations(...)` |
+| `case_status_by_act(act_code=..., section="")` | Act and section; Acts from `list_acts(..., search="word")` |
+| `case_status_by_case_type(case_type=..., year=..., status_filter="Pending")` | every case of a type in a year |
+
+Complexes whose dropdown value ends in `@Y` need an establishment: these methods raise `ValueError`
+without one (`DistrictCourtClient.needs_establishment(value)`), because the portal answers such a
+search with "Connection to server failed", which reads like an outage.
+
 ##### `court_orders(*, state_code, dist_code, court_complex_code, est_code, case_type, case_number, year) -> list[CaseOrder]`
 
 Get court orders for a case. Download each with `download_order_pdf` on the **same client**.

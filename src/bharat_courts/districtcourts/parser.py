@@ -294,36 +294,50 @@ def parse_case_status_html(html: str) -> list[CaseInfo]:
     The parser auto-detects the format based on column count.
     """
     soup = BeautifulSoup(html, "lxml")
-    table = soup.find("table")
-    if not table:
-        return []
-
     results = []
-    rows = table.find_all("tr")
+    for table in soup.find_all("table"):
+        results.extend(_parse_case_table(table))
+    return results
 
-    for row in rows:
-        # Skip header rows and court name group rows (th with colspan)
-        if row.find("th"):
+
+def _header_texts(table: Tag) -> list[str]:
+    head = table.find("thead") or table
+    return [
+        _clean_text(th.get_text()).lower() for th in head.find_all("th") if not th.get("colspan")
+    ]
+
+
+def _parse_case_table(table: Tag) -> list[CaseInfo]:
+    headers = _header_texts(table)
+    adv_col = next((i for i, h in enumerate(headers) if "advocate" in h), None)
+    results = []
+    court = ""
+    for row in table.find_all("tr"):
+        # Court group rows (``<th colspan=3>PRL. CITY CIVIL AND SESSIONS JUDGE</th>``) name the
+        # court the rows below them belong to; plain header rows are skipped.
+        th = row.find("th")
+        if th is not None:
+            if th.get("colspan") and not row.find("td"):
+                court = _clean_text(th.get_text())
             continue
 
         cols = row.find_all("td")
         if len(cols) < 3:
             continue
 
-        # Detect format by column count
-        if len(cols) <= 4:
-            # Live format: Sr No | Case Number | Parties | View
-            case_number = _clean_text(cols[1].get_text())
-            petitioner, respondent = _extract_parties(cols[2])
-            cnr = _extract_cnr(row)
-            reg_date = None
-            status = ""
-            next_hearing = None
-        else:
+        case_number = _clean_text(cols[1].get_text())
+        petitioner, respondent = _extract_parties(cols[2])
+        cnr = _extract_cnr(row)
+        reg_date = None
+        status = ""
+        next_hearing = None
+        advocate = ""
+        if adv_col is not None and adv_col < len(cols) and len(cols) <= 5:
+            # By advocate: Sr No | Case | Parties | Advocate | View
+            advocate = _clean_text(cols[adv_col].get_text())
+        elif len(cols) > 4:
             # Extended format: Sr No | Case | Parties | Advocate | Filing | Reg | Status | Next
-            case_number = _clean_text(cols[1].get_text())
-            petitioner, respondent = _extract_parties(cols[2])
-            cnr = _extract_cnr(row)
+            advocate = _clean_text(cols[3].get_text())
             reg_date = _parse_date(cols[5].get_text()) if len(cols) > 5 else None
             status = _clean_text(cols[6].get_text()) if len(cols) > 6 else ""
             next_hearing = _parse_date(cols[7].get_text()) if len(cols) > 7 else None
@@ -338,6 +352,8 @@ def parse_case_status_html(html: str) -> list[CaseInfo]:
                 registration_date=reg_date,
                 status=status,
                 next_hearing_date=next_hearing,
+                court_name=court,
+                advocate=advocate,
             )
         )
 

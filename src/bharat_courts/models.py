@@ -107,6 +107,7 @@ class CaseInfo(_Serializable):
     court_name: str = ""
     judges: list[str] = field(default_factory=list)
     next_hearing_date: date | None = None
+    advocate: str = ""  # set by searches that show it (district courts: by advocate)
 
 
 @dataclass

@@ -1,7 +1,8 @@
 """District Courts portal client.
 
 Provides async access to services.ecourts.gov.in for:
-- Case status lookup (by case number, party name)
+- Case status lookup (by case number, party name, advocate name or bar number,
+  filing number, FIR, Act, case type) and an advocate's date-wise cause list
 - Court orders
 - Cause list
 - Dynamic court hierarchy discovery (states → districts → complexes → establishments)
@@ -563,6 +564,7 @@ class DistrictCourtClient:
         Returns:
             List of matching CaseInfo objects.
         """
+        self._check_establishment(court_complex_code, est_code)
         court_complex_code = self._bare_complex_code(court_complex_code)
 
         def build_form(captcha: str) -> dict:
@@ -613,6 +615,7 @@ class DistrictCourtClient:
         Returns:
             List of matching CaseInfo objects.
         """
+        self._check_establishment(court_complex_code, est_code)
         court_complex_code = self._bare_complex_code(court_complex_code)
 
         def build_form(captcha: str) -> dict:
@@ -637,6 +640,295 @@ class DistrictCourtClient:
         )
         html = result.get("party_data", "")
         return parse_case_status_html(html)
+
+    # ------------------------------------------------------------------
+    # The portal's other searches (advocate, filing no., FIR, Act, case type)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def needs_establishment(court_complex_code: str) -> bool:
+        """True when the complex's dropdown value says an establishment must be chosen.
+
+        Such complexes (``"1030135@3@Y"``) answer a search sent without one with
+        "Connection to server failed", which reads like an outage.
+        """
+        return parse_complex_value(court_complex_code)[2]
+
+    def _check_establishment(self, court_complex_code: str, est_code: str) -> None:
+        if self.needs_establishment(court_complex_code) and not (est_code or "").strip("0"):
+            raise ValueError(
+                "This court complex needs an establishment: pass est_code "
+                "(one of list_establishments())."
+            )
+
+    async def _search(
+        self,
+        action: str,
+        build,
+        keys: tuple[str, ...],
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+    ) -> list[CaseInfo]:
+        self._check_establishment(court_complex_code, est_code)
+        complex_code = self._bare_complex_code(court_complex_code)
+        loc = dict(
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=complex_code,
+            est_code=est_code,
+        )
+        result = await self._post_with_captcha_retry(
+            action, lambda captcha: build(captcha, loc), **loc
+        )
+        for key in keys:
+            if result.get(key):
+                return parse_case_status_html(result[key])
+        return []
+
+    async def case_status_by_advocate(
+        self,
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        advocate_name: str = "",
+        bar_state: str = "",
+        bar_code: str = "",
+        bar_year: str = "",
+        status_filter: str = "Pending",
+        list_date: str = "",
+    ) -> list[CaseInfo]:
+        """Cases of an advocate, by name (at least 3 letters) or bar registration number.
+
+        With ``list_date`` (dd-mm-yyyy) and a bar number it returns the advocate's cases
+        listed that day (the portal's "Advocate's Cause List"); otherwise ``status_filter`` is
+        "Pending", "Disposed" or "Both". Each result's ``advocate`` is filled in.
+        """
+        if list_date:
+            mode = "cause_list"
+        elif bar_code:
+            mode = "bar_code"
+        else:
+            mode = "name"
+        if list_date and not (bar_state and bar_code and bar_year):
+            raise ValueError(
+                "An advocate's cause list is found by bar registration number "
+                "(state, number and year), not by name."
+            )
+        if not bar_code and len(re.sub(r"[^A-Za-z]", "", advocate_name)) < 3:
+            raise ValueError("Give at least three letters of the advocate's name, or a bar number.")
+
+        def build(captcha: str, loc: dict) -> dict:
+            return endpoints.advocate_search_form(
+                **loc,
+                mode=mode,
+                advocate_name=advocate_name,
+                bar_state=bar_state,
+                bar_code=bar_code,
+                bar_year=bar_year,
+                status_filter=status_filter,
+                list_date=list_date,
+                captcha=captcha,
+            )
+
+        return await self._search(
+            "casestatus/submitAdvName",
+            build,
+            ("adv_data", "case_data"),
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=court_complex_code,
+            est_code=est_code,
+        )
+
+    async def case_status_by_filing_number(
+        self,
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        case_type: str,
+        filing_number: str,
+        year: str,
+    ) -> list[CaseInfo]:
+        """A case by its filing number (before it is registered).
+
+        ``case_type`` as for :meth:`case_status`.
+        """
+
+        def build(captcha: str, loc: dict) -> dict:
+            return endpoints.filing_number_form(
+                **loc, case_type=case_type, filing_number=filing_number, year=year, captcha=captcha
+            )
+
+        return await self._search(
+            "casestatus/submitFillingNo",
+            build,
+            ("filing_data", "case_data"),
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=court_complex_code,
+            est_code=est_code,
+        )
+
+    async def list_police_stations(
+        self, state_code: str, dist_code: str, court_complex_code: str, est_code: str = ""
+    ) -> dict[str, str]:
+        """Police stations of a court, ``{"<code>-<uniform code>": name}``.
+
+        Pass a key to :meth:`case_status_by_fir`.
+        """
+        self._check_establishment(court_complex_code, est_code)
+        complex_code = self._bare_complex_code(court_complex_code)
+        await self._init_session()
+        await self._setup_court(
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=complex_code,
+            est_code=est_code,
+        )
+        result = await self._post_ajax(
+            "casestatus/fillPoliceStation",
+            endpoints.fill_police_station_form(
+                state_code=state_code,
+                dist_code=dist_code,
+                court_complex_code=complex_code,
+                est_code=est_code,
+            ),
+        )
+        return parse_option_tags(result.get("police_station_list", ""))
+
+    async def case_status_by_fir(
+        self,
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        police_station: str,
+        fir_number: str = "",
+        year: str = "",
+        status_filter: str = "Both",
+    ) -> list[CaseInfo]:
+        """Cases arising from an FIR of a police station (a key of :meth:`list_police_stations`)."""
+
+        def build(captcha: str, loc: dict) -> dict:
+            return endpoints.fir_form(
+                **loc,
+                police_station=police_station,
+                fir_number=fir_number,
+                year=year,
+                status_filter=status_filter,
+                captcha=captcha,
+            )
+
+        return await self._search(
+            "casestatus/submitFirNo",
+            build,
+            ("case_data", "fir_data"),
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=court_complex_code,
+            est_code=est_code,
+        )
+
+    async def list_acts(
+        self,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        search: str = "",
+    ) -> dict[str, str]:
+        """Acts a court files cases under, optionally narrowed by a word (e.g. "Negotiable")."""
+        self._check_establishment(court_complex_code, est_code)
+        complex_code = self._bare_complex_code(court_complex_code)
+        await self._init_session()
+        await self._setup_court(
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=complex_code,
+            est_code=est_code,
+        )
+        result = await self._post_ajax(
+            "casestatus/fillActType",
+            endpoints.fill_act_form(
+                state_code=state_code,
+                dist_code=dist_code,
+                court_complex_code=complex_code,
+                est_code=est_code,
+                search=search,
+            ),
+        )
+        return parse_option_tags(result.get("act_list", ""))
+
+    async def case_status_by_act(
+        self,
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        act_code: str,
+        section: str = "",
+        status_filter: str = "Pending",
+    ) -> list[CaseInfo]:
+        """Cases under an Act (a key of :meth:`list_acts`), optionally one section."""
+
+        def build(captcha: str, loc: dict) -> dict:
+            return endpoints.act_form(
+                **loc,
+                act_code=act_code,
+                section=section,
+                status_filter=status_filter,
+                captcha=captcha,
+            )
+
+        return await self._search(
+            "casestatus/submitAct",
+            build,
+            ("act_data", "case_data"),
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=court_complex_code,
+            est_code=est_code,
+        )
+
+    async def case_status_by_case_type(
+        self,
+        *,
+        state_code: str,
+        dist_code: str,
+        court_complex_code: str,
+        est_code: str = "",
+        case_type: str,
+        year: str,
+        status_filter: str = "Pending",
+    ) -> list[CaseInfo]:
+        """Every case of a type registered in a year.
+
+        ``case_type`` from :meth:`list_case_types`.
+        """
+
+        def build(captcha: str, loc: dict) -> dict:
+            return endpoints.case_type_search_form(
+                **loc, case_type=case_type, year=year, status_filter=status_filter, captcha=captcha
+            )
+
+        return await self._search(
+            "casestatus/submit_case_type",
+            build,
+            ("case_data", "ct_data"),
+            state_code=state_code,
+            dist_code=dist_code,
+            court_complex_code=court_complex_code,
+            est_code=est_code,
+        )
 
     # ------------------------------------------------------------------
     # Court orders
@@ -667,6 +959,7 @@ class DistrictCourtClient:
         Returns:
             List of CaseOrder objects.
         """
+        self._check_establishment(court_complex_code, est_code)
         court_complex_code = self._bare_complex_code(court_complex_code)
 
         def build_form(captcha: str) -> dict:

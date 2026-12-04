@@ -335,6 +335,168 @@ def case_status_by_party_form(
     }
 
 
+#: The portal's three ways of searching by advocate (``radAdvt``).
+ADVOCATE_MODES = {"name": "1", "bar_code": "2", "cause_list": "3"}
+
+
+def _loc(state_code: str, dist_code: str, court_complex_code: str, est_code: str) -> dict[str, str]:
+    return {
+        "state_code": state_code,
+        "dist_code": dist_code,
+        "court_complex_code": court_complex_code,
+        "est_code": est_code,
+    }
+
+
+def advocate_search_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    mode: str = "name",
+    advocate_name: str = "",
+    bar_state: str = "",
+    bar_code: str = "",
+    bar_year: str = "",
+    status_filter: str = "Pending",
+    list_date: str = "",
+    captcha: str,
+) -> dict[str, str]:
+    """Form data for "Search by Advocate" (``casestatus/submitAdvName``).
+
+    ``mode`` is ``"name"``, ``"bar_code"`` (``bar_state``/``bar_code``/``bar_year``,
+    e.g. KAR / 1234 / 2001) or ``"cause_list"`` (the advocate's cases listed on
+    ``list_date``, dd-mm-yyyy, found by name or bar code).
+    """
+    if mode not in ADVOCATE_MODES:
+        raise ValueError(f"mode must be one of {sorted(ADVOCATE_MODES)}")
+    return {
+        "radAdvt": ADVOCATE_MODES[mode],
+        "advocate_name": advocate_name,
+        "adv_bar_state": bar_state,
+        "adv_bar_code": bar_code,
+        "adv_bar_year": bar_year,
+        "case_status": status_filter,
+        "caselist_date": list_date,
+        "adv_captcha_code": captcha,
+        "case_type": "",
+        **_loc(state_code, dist_code, court_complex_code, est_code),
+    }
+
+
+def filing_number_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    case_type: str,
+    filing_number: str,
+    year: str,
+    captcha: str,
+) -> dict[str, str]:
+    """Form data for "Search by Filing Number" (``casestatus/submitFillingNo``)."""
+    return {
+        "case_type": case_type,
+        "filing_no": filing_number,
+        "filyear": year,
+        "file_captcha_code": captcha,
+        **_loc(state_code, dist_code, court_complex_code, est_code),
+    }
+
+
+def fir_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    police_station: str,
+    fir_number: str = "",
+    year: str = "",
+    status_filter: str = "Both",
+    captcha: str,
+) -> dict[str, str]:
+    """Form data for "Search by FIR number" (``casestatus/submitFirNo``).
+
+    ``police_station`` is a key from :func:`fill_police_station_form`'s list,
+    ``"<code>-<uniform code>"``; the portal's JS splits it into two fields.
+    """
+    code, _, uniform = police_station.partition("-")
+    return {
+        "police_st_code": code,
+        "uniform_code": uniform,
+        "fir_no": fir_number,
+        "firyear": year,
+        "case_status": status_filter,
+        "fir_captcha_code": captcha,
+        **_loc(state_code, dist_code, court_complex_code, est_code),
+    }
+
+
+def act_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    act_code: str,
+    section: str = "",
+    status_filter: str = "Pending",
+    captcha: str,
+) -> dict[str, str]:
+    """Form data for "Search by Act" (``casestatus/submitAct``)."""
+    return {
+        "search_act": "",
+        "actcode": act_code,
+        "under_sec": section,
+        "case_status": status_filter,
+        "act_captcha_code": captcha,
+        **_loc(state_code, dist_code, court_complex_code, est_code),
+    }
+
+
+def case_type_search_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    case_type: str,
+    year: str,
+    status_filter: str = "Pending",
+    captcha: str,
+) -> dict[str, str]:
+    """Form data for "Search by Case Type" (``casestatus/submit_case_type``)."""
+    return {
+        "case_type_1": case_type,
+        "search_year": year,
+        "case_status": status_filter,
+        "ct_captcha_code": captcha,
+        **_loc(state_code, dist_code, court_complex_code, est_code),
+    }
+
+
+def fill_police_station_form(
+    *, state_code: str, dist_code: str, court_complex_code: str, est_code: str = ""
+) -> dict[str, str]:
+    """Police stations for a court (``casestatus/fillPoliceStation``)."""
+    return _loc(state_code, dist_code, court_complex_code, est_code)
+
+
+def fill_act_form(
+    *,
+    state_code: str,
+    dist_code: str,
+    court_complex_code: str,
+    est_code: str = "",
+    search: str = "",
+) -> dict[str, str]:
+    """Acts for a court, optionally narrowed by a word (``casestatus/fillActType``)."""
+    return {**_loc(state_code, dist_code, court_complex_code, est_code), "search_act": search}
+
+
 # ---------------------------------------------------------------------------
 # Court orders forms
 # ---------------------------------------------------------------------------
