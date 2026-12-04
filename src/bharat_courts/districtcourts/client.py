@@ -1056,7 +1056,13 @@ class DistrictCourtClient:
             court_complex_code=court_complex_code,
             est_code=est_code,
         )
-        html = result.get("causelist_data", result.get("cause_list_data", ""))
+        # The portal answers with ``case_data`` (2026); older builds used ``causelist_data``.
+        html = (
+            result.get("case_data")
+            or result.get("causelist_data")
+            or result.get("cause_list_data")
+            or ""
+        )
         return parse_cause_list_html(html)
 
     async def download_order_pdf(self, pdf_url: str) -> bytes:

@@ -239,3 +239,48 @@ def test_parser_fir_table_columns_by_header():
     assert row.fir_number == "0106/2024" and row.advocate == ""
     assert row.court_name == "CHIEF METROPOLITAN MAGISTRATE COURT"
     assert row.cnr_number == "KABC030433562024"
+
+
+CAUSE_LIST_HTML = (
+    "<table id='dispTable'><thead><tr><th>Sr No</th><th>Cases</th><th>Party Name</th>"
+    "<th>Advocate Name</th></tr></thead><tbody>"
+    "<tr><td colspan=4 id='case_type_lable'><hr></td></tr>"
+    "<tr><td colspan='6'>SUMMONS</td></tr><td colspan='6'></td>"
+    "<tr><td>1</td><td><a class='someclass' href='#' onClick=\"viewHistory('204900004122026',"
+    "'KABC010093962026',3,'','CLcauselist',3,20,1030135,'CauseList')\">View</a>Misc/412/2026"
+    "<br/><br>Next hearing date:-&nbsp;14-01-2027</td><td>ASHA EXAMPLE<br/>versus<br/>"
+    "BHARAT SAMPLE</td><td>C EXAMPLE<br/><br/></td></tr>"
+    "<tr><td colspan='6'>EVIDENCE</td></tr><td colspan='6'></td>"
+    "<tr><td>2</td><td><a href='#' onClick=\"viewHistory('2052','KABC010071832014',3,'',"
+    "'CLcauselist',3,20,1030135,'CauseList')\">View</a>O.S./5334/2014<br/><br>Next hearing "
+    "date:-&nbsp;07-01-2027</td><td>DEEPA TEST<br/>Versus<br/>STATE</td><td>E EXAMPLE</td></tr>"
+    "</tbody></table>"
+)
+
+
+def test_cause_list_live_format():
+    from bharat_courts.districtcourts.parser import parse_cause_list_html
+
+    a, b = parse_cause_list_html(CAUSE_LIST_HTML)
+    assert (a.serial_number, a.case_number, a.case_type) == (1, "Misc/412/2026", "Misc")
+    assert (a.petitioner, a.respondent, a.advocate_petitioner) == (
+        "ASHA EXAMPLE",
+        "BHARAT SAMPLE",
+        "C EXAMPLE",
+    )
+    assert (a.cnr_number, a.purpose) == ("KABC010093962026", "SUMMONS")
+    assert (b.case_number, b.purpose, b.respondent) == ("O.S./5334/2014", "EVIDENCE", "STATE")
+
+
+@pytest.mark.asyncio
+async def test_cause_list_reads_case_data_key():
+    with respx.mock:
+        _mock_base()
+        respx.post(url__regex=r".*submitCauseList").mock(
+            return_value=_ajax(case_data=CAUSE_LIST_HTML)
+        )
+        async with _client() as c:
+            rows = await c.cause_list(
+                **LOC, court_no="3^1", court_name="1-CCH-1", causelist_date="03-12-2026"
+            )
+    assert [r.case_number for r in rows] == ["Misc/412/2026", "O.S./5334/2014"]

@@ -242,11 +242,18 @@ def _extract_parties(cell: Tag) -> tuple[str, str]:
     if len(strongs) >= 2:
         return _clean_text(strongs[0].get_text()), _clean_text(strongs[1].get_text())
 
+    # The live portal puts the word on its own line:
+    # ``Pet<br>Vs</br>Resp`` or ``Pet<br/>versus<br/>Resp``.
+    lines = [x for x in (_clean_text(t) for t in cell.get_text("\n").split("\n")) if x]
+    for i, line in enumerate(lines):
+        if 0 < i < len(lines) - 1 and line.lower().rstrip(".") in ("vs", "versus", "v"):
+            return " ".join(lines[:i]), " ".join(lines[i + 1 :])
+
     # Try splitting on <br> tags first — the live portal uses <br>Vs</br>
     # which means after get_text(), "Vs" may or may not have spaces.
     text = _clean_text(cell.get_text())
     # Split on Vs/vs with or without word boundaries (handles "MahtoVsState")
-    parts = re.split(r"Vs\.?|vs\.?|\bvs?\b", text, maxsplit=1)
+    parts = re.split(r"\b(?i:versus)\b|Vs\.?|vs\.?|\bvs?\b", text, maxsplit=1)
     if len(parts) == 2:
         return parts[0].strip(), parts[1].strip()
 
@@ -431,7 +438,13 @@ def parse_cause_list_html(html: str) -> list[CauseListEntry]:
     """Parse cause list from an HTML table.
 
     District court cause lists return individual case entries (not PDF links).
-    Expected columns: Sr No | Case Number | Parties | Advocate | Court No | Judge
+
+    **Live format (2026)**: Sr No | Cases | Party Name | Advocate Name, where the case cell is
+    ``<a onClick="viewHistory(..., 'KABC010093962026', ...)">View</a>Misc/412/2026<br>Next hearing
+    date:- 14-01-2027`` and full-width rows (``<td colspan=6>EVIDENCE</td>``) head the entries
+    listed for that purpose.
+
+    **Older format**: Sr No | Case Number | Parties | Advocate | Court No | Judge
     """
     soup = BeautifulSoup(html, "lxml")
     table = soup.find("table")
@@ -439,10 +452,16 @@ def parse_cause_list_html(html: str) -> list[CauseListEntry]:
         return []
 
     results = []
-    rows = table.find_all("tr")[1:]
-
-    for row in rows:
+    purpose = ""
+    for row in table.find_all("tr"):
+        if row.find("th"):
+            continue
         cols = row.find_all("td")
+        if len(cols) == 1 or (cols and cols[0].get("colspan") and len(cols) < 3):
+            heading = _clean_text(cols[0].get_text())
+            if heading:
+                purpose = heading
+            continue
         if len(cols) < 4:
             continue
 
@@ -451,7 +470,15 @@ def parse_cause_list_html(html: str) -> list[CauseListEntry]:
         except ValueError:
             serial = 0
 
-        case_number = _clean_text(cols[1].get_text())
+        cnr = _extract_cnr(row)  # before the View link (which carries it) is dropped
+        cell = cols[1]
+        for link in cell.find_all("a"):
+            if _clean_text(link.get_text()).lower() == "view":
+                link.decompose()
+        case_text = _clean_text(cell.get_text(" "))
+        case_number = re.split(r"\s*Next hearing date", case_text, maxsplit=1, flags=re.I)[
+            0
+        ].strip()
         petitioner, respondent = _extract_parties(cols[2])
 
         advocate = _clean_text(cols[3].get_text()) if len(cols) > 3 else ""
@@ -468,6 +495,8 @@ def parse_cause_list_html(html: str) -> list[CauseListEntry]:
                 advocate_petitioner=advocate,
                 court_number=court_no,
                 judge=judge,
+                cnr_number=cnr,
+                purpose=purpose,
             )
         )
 
