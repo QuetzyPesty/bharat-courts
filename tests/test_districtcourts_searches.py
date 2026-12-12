@@ -284,3 +284,14 @@ async def test_cause_list_reads_case_data_key():
                 **LOC, court_no="3^1", court_name="1-CCH-1", causelist_date="03-12-2026"
             )
     assert [r.case_number for r in rows] == ["Misc/412/2026", "O.S./5334/2014"]
+
+
+def test_option_tags_skip_disabled_headings():
+    from bharat_courts.districtcourts.parser import parse_option_tags
+
+    html = (
+        "<option value='' >Select Court  Name</option>"
+        "<option value='D' disabled >PRL. CITY CIVIL AND SESSIONS JUDGE</option>"
+        "<option value=3^1>1-Sri A-CCH-1</option><option value=3^10>10-Sri B-CCH2</option>"
+    )
+    assert parse_option_tags(html) == {"3^1": "1-Sri A-CCH-1", "3^10": "10-Sri B-CCH2"}
