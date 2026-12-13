@@ -212,7 +212,7 @@ async def check_cause_list(c: Check) -> None:
         courts = await client.list_cause_list_courts(state, dist, complex_code, est)
         c.details["courts"] = len(courts)
         assert courts, "no courts offered for cause lists"
-        court_no, court_name = next(iter(courts.items()))
+        court_no, court_name = next(iter(courts.items()))  # headings are dropped by the parser
         c.details["court"] = f"{court_name[:50]} ({court_no})"
 
         async def run(d):

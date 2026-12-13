@@ -182,7 +182,10 @@ def parse_option_tags(html: str) -> dict[str, str]:
     for opt in options:
         value = opt.get("value", "").strip()
         text = _clean_text(opt.get_text())
-        if not value or value == "0" or "select" in text.lower():
+        # Disabled options are headings, not choices: the cause-list court list opens each
+        # establishment with <option value='D' disabled>PRL. CITY CIVIL ...</option>, and
+        # submitting one gets "Connection to server failed".
+        if not value or value == "0" or "select" in text.lower() or opt.has_attr("disabled"):
             continue
         result[value] = text
     return result
